@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Trang chủ - GraphQL Store</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
+    <div class="container">
+        <a class="navbar-brand fw-semibold" th:href="@{/}"><i class="fa-solid fa-diagram-project me-2"></i>GraphQL Store</a>
+        <div class="navbar-nav me-auto">
+            <a class="nav-link active" th:href="@{/}">Trang chủ</a>
+            <a class="nav-link" th:href="@{/categories}">Quản lý Category</a>
+            <a class="nav-link" th:href="@{/products}">Quản lý Product</a>
+        </div>
+        <div class="d-flex gap-2">
+            <a class="btn btn-sm btn-outline-info" href="/graphiql" target="_blank">GraphiQL</a>
+            <a class="btn btn-sm btn-outline-light" href="/h2-console" target="_blank">H2 Console</a>
+        </div>
+    </div>
+</nav>
+
+<main class="container py-4">
+    <div id="alertBox"></div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+                <div>
+                    <h4 class="mb-1" id="listingTitle">Tất cả sản phẩm (Giá từ thấp đến cao)</h4>
+                    <small class="text-muted" id="listingSubtitle">Dữ liệu được truy vấn qua GraphQL API và render bằng AJAX</small>
+                </div>
+                <span class="badge bg-primary fs-6" id="productCount">0 sản phẩm</span>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2" id="categoryFilterBar">
+                <button type="button" class="btn btn-primary btn-sm category-btn" data-id="">
+                    <i class="fa-solid fa-arrow-up-short-wide me-1"></i>Tất cả (Giá thấp → cao)
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3" id="productGrid"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script th:src="@{/js/graphql-client.js}"></script>
+<script>
+    function renderProductCards(products) {
+        var $grid = $('#productGrid');
+        $grid.empty();
+        $('#productCount').text(products.length + ' sản phẩm');
+
+        if (!products || products.length === 0) {
+            $grid.html('<div class="col-12"><div class="alert alert-secondary text-center mb-0">Không có sản phẩm nào.</div></div>');
+            return;
+        }
+
+        products.forEach(function (p) {
+            var imgSrc = p.images || 'https://placehold.co/320x200/e2e8f0/1e293b?text=No+Image';
+            var cateName = p.category ? p.category.categoryName : 'Chưa phân loại';
+            var discountBadge = p.discount > 0
+                ? '<span class="badge bg-danger ms-1">-' + p.discount + '%</span>'
+                : '';
+
+            var card = '<div class="col-sm-6 col-md-4 col-lg-3">'
+                + '<div class="card h-100 border-0 shadow-sm">'
+                + '<img src="' + escapeHtml(imgSrc) + '" class="card-img-top" style="height:170px;object-fit:cover" alt="">'
+                + '<div class="card-body d-flex flex-column">'
+                + '<div class="mb-1"><span class="badge text-bg-secondary">' + escapeHtml(cateName) + '</span>' + discountBadge + '</div>'
+                + '<h6 class="card-title mb-1">' + escapeHtml(p.productName) + '</h6>'
+                + '<p class="card-text text-muted small flex-grow-1">' + escapeHtml(p.description) + '</p>'
+                + '<div class="d-flex justify-content-between align-items-center mt-2">'
+                + '<span class="fw-bold text-primary">' + formatPrice(p.unitPrice) + '</span>'
+                + '<small class="text-muted">Kho: ' + p.quantity + '</small>'
+                + '</div></div></div></div>';
+            $grid.append(card);
+        });
+    }
+
+    function loadCategoriesBar() {
+        var query = 'query { allCategories { categoryId categoryName } }';
+        graphqlRequest(query).done(function (data) {
+            var $bar = $('#categoryFilterBar');
+            (data.allCategories || []).forEach(function (c) {
+                $bar.append(
+                    '<button type="button" class="btn btn-outline-primary btn-sm category-btn" data-id="' + c.categoryId + '" data-name="' + escapeHtml(c.categoryName) + '">'
+                    + escapeHtml(c.categoryName) + '</button>'
+                );
+            });
+        }).fail(function (err) {
+            showAlert('#alertBox', err, 'danger');
+        });
+    }
+
+    function loadAllProductsByPriceAsc() {
+        var query = 'query { productsSortedByPriceAsc { productId productName unitPrice quantity discount images description category { categoryId categoryName } } }';
+        graphqlRequest(query).done(function (data) {
+            $('#listingTitle').text('Tất cả sản phẩm (Giá từ thấp đến cao)');
+            $('#listingSubtitle').text('GraphQL Query: productsSortedByPriceAsc');
+            renderProductCards(data.productsSortedByPriceAsc || []);
+        }).fail(function (err) {
+            showAlert('#alertBox', err, 'danger');
+        });
+    }
+
+    function loadProductsByCategory(categoryId, categoryName) {
+        var query = 'query($categoryId: ID!) { productsByCategory(categoryId: $categoryId) { productId productName unitPrice quantity discount images description category { categoryId categoryName } } }';
+        graphqlRequest(query, { categoryId: categoryId }).done(function (data) {
+            $('#listingTitle').text('Sản phẩm thuộc danh mục: ' + categoryName);
+            $('#listingSubtitle').text('GraphQL Query: productsByCategory(categoryId: ' + categoryId + ')');
+            renderProductCards(data.productsByCategory || []);
+        }).fail(function (err) {
+            showAlert('#alertBox', err, 'danger');
+        });
+    }
+
+    $(document).ready(function () {
+        loadCategoriesBar();
+        loadAllProductsByPriceAsc();
+
+        $('#categoryFilterBar').on('click', '.category-btn', function () {
+            $('#categoryFilterBar .category-btn').removeClass('btn-primary').addClass('btn-outline-primary');
+            $(this).removeClass('btn-outline-primary').addClass('btn-primary');
+
+            var id = $(this).data('id');
+            if (!id) {
+                loadAllProductsByPriceAsc();
+            } else {
+                loadProductsByCategory(id, $(this).data('name'));
+            }
+        });
+    });
+</script>
+</body>
+</html>
